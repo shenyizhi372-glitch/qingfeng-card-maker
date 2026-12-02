@@ -37,7 +37,10 @@ android {
 }
 
 dependencies {
-    implementation(project(":card-kernel"))
+    implementation(project(":card-kernel")) {
+        exclude(group = "io.github.dokar3", module = "quickjs-kt-jvm")
+    }
+    implementation(libs.quickjs.kt.android)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.activity.compose)
