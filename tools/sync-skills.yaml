@@ -1,0 +1,61 @@
+# QingFeng Card Maker - Skill Sync & Pruning Manifest (Planning Spec Section 7.5)
+# Tracks upstream skill sources, pruned blocks, and feature-to-skill mappings.
+
+version: 1
+pruning_policy:
+  strip_blocks:
+    - activate-tavernweave-soul
+    - reflect-on-vibe-code-growth
+    - tw-guidance-entry
+    - tw-plugin-runtime-entry
+    - host-adapters
+    - orchestrate-project-blueprint
+    - rolecard-workshop-ops
+  preserve_methodology_verbatim: true
+
+sources:
+  tavernweave:
+    repo: https://github.com/LiarMTTT/TavernWeave
+    license: PolyForm-Noncommercial-1.0
+    included_skills:
+      - tavern-card-builder
+      - worldbook-design-and-writing
+      - rewrite-natural-prose
+      - sillytavern-render-regex-pipeline
+      - sillytavern-rolecard-security
+      - sillytavern-card-components
+      - sillytavern-card-pipeline
+      - sillytavern-api-reference
+
+  tavern_cards:
+    repo: https://github.com/ai4rpg/tavern-cards
+    license: Personal-Use-Attribution-Required
+    included_skills:
+      - tavern-design
+      - tavern-cards
+      - tavern-ui
+      - agents/check-agent
+      - agents/schema-agent
+      - agents/first-message-agent
+      - agents/conversion-agent
+
+feature_routes:
+  POLISH_TEXT:
+    - tavernweave/rewrite-natural-prose
+    - tavern_cards/rules.md
+  BRAINSTORM:
+    - tavern_cards/tavern-design
+    - tavernweave/tavern-card-builder
+  GENERATE_ENTRY:
+    - tavernweave/worldbook-design-and-writing
+    - tavern_cards/contents-creation
+  GENERATE_OPENING:
+    - tavern_cards/first-message.md
+    - tavernweave/tavern-card-builder
+  AUDIT_CARD:
+    - tavernweave/tavern-card-builder
+    - tavernweave/sillytavern-rolecard-security
+    - tavern_cards/rules-check
+  GENERATE_REGEX:
+    - tavernweave/sillytavern-render-regex-pipeline
+    - tavern_cards/ui/regex-scripts

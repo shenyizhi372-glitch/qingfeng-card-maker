@@ -41,6 +41,8 @@ dependencies {
         exclude(group = "io.github.dokar3", module = "quickjs-kt-jvm")
     }
     implementation(libs.quickjs.kt.android)
+    implementation(libs.okhttp)
+    implementation(libs.kotlinx.serialization.json)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.activity.compose)

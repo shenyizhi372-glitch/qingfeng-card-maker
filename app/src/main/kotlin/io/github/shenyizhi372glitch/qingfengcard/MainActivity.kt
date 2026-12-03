@@ -19,24 +19,41 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.dp
+import io.github.shenyizhi372glitch.qingfengcard.ai.AiSettingsRepository
+import io.github.shenyizhi372glitch.qingfengcard.ai.OpenAiCompatClient
 import io.github.shenyizhi372glitch.qingfengcard.data.CardWorkspaceRepository
 import io.github.shenyizhi372glitch.qingfengcard.data.PendingZipImport
+import io.github.shenyizhi372glitch.qingfengcard.kernel.ai.AiFeatureType
+import io.github.shenyizhi372glitch.qingfengcard.kernel.ai.AiPromptAssembler
+import io.github.shenyizhi372glitch.qingfengcard.kernel.ai.ParsedAiResponse
+import io.github.shenyizhi372glitch.qingfengcard.kernel.ai.QuotaDecision
+import io.github.shenyizhi372glitch.qingfengcard.kernel.ai.QuotaGuard
+import io.github.shenyizhi372glitch.qingfengcard.kernel.style.StyleProfile
 import io.github.shenyizhi372glitch.qingfengcard.ui.CardEditorScreen
 import io.github.shenyizhi372glitch.qingfengcard.ui.CardLibraryScreen
+import io.github.shenyizhi372glitch.qingfengcard.ui.SettingsScreen
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val repository = CardWorkspaceRepository(applicationContext)
+        val aiRepo = AiSettingsRepository(applicationContext)
+        val llmClient = OpenAiCompatClient()
+        val quotaGuard = QuotaGuard()
 
         setContent {
             MaterialTheme {
                 var projects by remember { mutableStateOf(repository.listProjects()) }
                 var activeProjectId by remember { mutableStateOf<String?>(null) }
+                var showSettings by remember { mutableStateOf(false) }
                 var libraryMessage by remember { mutableStateOf<String?>(null) }
                 var exportMessage by remember { mutableStateOf<String?>(null) }
                 var pendingZipImport by remember { mutableStateOf<PendingZipImport?>(null) }
+
+                var aiSettings by remember { mutableStateOf(aiRepo.loadSettings()) }
+                var dailyUsage by remember { mutableStateOf(aiRepo.loadTodayUsage()) }
+                val aiActive = remember(aiSettings) { aiRepo.isAiActiveAndConfigured(aiSettings) }
 
                 val importLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.OpenDocument(),
@@ -99,61 +116,123 @@ class MainActivity : ComponentActivity() {
                         .getOrElse { "导出 ZIP 失败：${it.message}" }
                 }
 
-                val currentId = activeProjectId
-                if (currentId == null) {
-                    CardLibraryScreen(
-                        projects = projects,
-                        statusMessage = libraryMessage,
-                        onCreateProject = { name ->
-                            val newId = repository.createBlankProject(name)
-                            projects = repository.listProjects()
-                            exportMessage = null
-                            activeProjectId = newId
+                if (showSettings) {
+                    SettingsScreen(
+                        settings = aiSettings,
+                        usage = dailyUsage,
+                        hasKeyProvider = { providerId -> aiRepo.keyStore.hasKey(providerId) },
+                        onToggleAiEnabled = { enabled ->
+                            val next = aiSettings.copy(enabled = enabled)
+                            aiRepo.saveSettings(next)
+                            aiSettings = next
                         },
-                        onImportClick = {
-                            importLauncher.launch(arrayOf("image/png", "application/json", "application/zip", "*/*"))
+                        onSaveProvider = { provider, newKey ->
+                            aiSettings = aiRepo.updateProvider(aiSettings, provider, newKey)
                         },
-                        onOpenProject = { id ->
-                            exportMessage = null
-                            activeProjectId = id
+                        onUpdateRoute = { route ->
+                            aiSettings = aiRepo.updateRoute(aiSettings, route)
                         },
-                        onDeleteProject = { id ->
-                            repository.deleteProject(id)
-                            projects = repository.listProjects()
-                            libraryMessage = "已删除项目"
-                        },
+                        onBack = { showSettings = false },
                     )
                 } else {
-                    val initialCard = remember(currentId) { repository.loadCard(currentId) }
-                    val initialSnapCount = remember(currentId) { repository.listSnapshotCount(currentId) }
-                    CardEditorScreen(
-                        initialCard = initialCard,
-                        initialSnapshotCount = initialSnapCount,
-                        exportStatusMessage = exportMessage,
-                        onAutoSaveDraft = { doc ->
-                            repository.saveDraft(currentId, doc)
-                        },
-                        onSaveSnapshot = { doc ->
-                            repository.saveSnapshot(currentId, doc)
-                        },
-                        onRestoreSnapshot = {
-                            repository.restoreLatestSnapshot(currentId)
-                        },
-                        onExportPng = { suggestedName ->
-                            exportPngLauncher.launch(suggestedName)
-                        },
-                        onExportJson = { suggestedName ->
-                            exportJsonLauncher.launch(suggestedName)
-                        },
-                        onExportZip = { suggestedName ->
-                            exportZipLauncher.launch(suggestedName)
-                        },
-                        onBack = {
-                            activeProjectId = null
-                            exportMessage = null
-                            projects = repository.listProjects()
-                        },
-                    )
+                    val currentId = activeProjectId
+                    if (currentId == null) {
+                        CardLibraryScreen(
+                            projects = projects,
+                            statusMessage = libraryMessage,
+                            onCreateProject = { name ->
+                                val newId = repository.createBlankProject(name)
+                                projects = repository.listProjects()
+                                exportMessage = null
+                                activeProjectId = newId
+                            },
+                            onImportClick = {
+                                importLauncher.launch(arrayOf("image/png", "application/json", "application/zip", "*/*"))
+                            },
+                            onOpenProject = { id ->
+                                exportMessage = null
+                                activeProjectId = id
+                            },
+                            onDeleteProject = { id ->
+                                repository.deleteProject(id)
+                                projects = repository.listProjects()
+                                libraryMessage = "已删除项目"
+                            },
+                            onOpenSettings = { showSettings = true },
+                        )
+                    } else {
+                        val initialCard = remember(currentId) { repository.loadCard(currentId) }
+                        val initialSnapCount = remember(currentId) { repository.listSnapshotCount(currentId) }
+
+                        val aiExecutor: (suspend (AiFeatureType, StyleProfile, String) -> Result<ParsedAiResponse>)? =
+                            if (!aiActive) {
+                                null
+                            } else {
+                                { feature, style, input ->
+                                    runCatching {
+                                        val route = aiSettings.routeFor(feature)
+                                        val provider = aiSettings.providerById(route.providerId)
+                                            ?: error("找不到路由对应的供应商：${route.providerId}")
+                                        val apiKey = aiRepo.keyStore.getApiKey(provider.id)
+                                            ?: error("供应商「${provider.name}」尚未配置 API Key，请前往设置页添加。")
+                                        val usedToday = dailyUsage.byProvider[provider.id] ?: 0
+                                        when (val decision = quotaGuard.check(provider, usedToday)) {
+                                            is QuotaDecision.Blocked -> error(decision.reason)
+                                            QuotaDecision.Allowed -> Unit
+                                        }
+                                        val latestCard = repository.loadCard(currentId)
+                                        val assembled = AiPromptAssembler.assemble(
+                                            feature = feature,
+                                            card = latestCard,
+                                            style = style,
+                                            userInput = input,
+                                        )
+                                        quotaGuard.recordRequest(provider.id)
+                                        val parsed = llmClient.sendSingleShot(
+                                            provider = provider,
+                                            apiKey = apiKey,
+                                            model = route.model,
+                                            messages = assembled.messages,
+                                            temperature = route.temperature,
+                                            maxTokens = route.maxTokens,
+                                        )
+                                        dailyUsage = aiRepo.recordUsage(provider.id, feature)
+                                        parsed
+                                    }
+                                }
+                            }
+
+                        CardEditorScreen(
+                            initialCard = initialCard,
+                            initialSnapshotCount = initialSnapCount,
+                            exportStatusMessage = exportMessage,
+                            onAutoSaveDraft = { doc ->
+                                repository.saveDraft(currentId, doc)
+                            },
+                            onSaveSnapshot = { doc ->
+                                repository.saveSnapshot(currentId, doc)
+                            },
+                            onRestoreSnapshot = {
+                                repository.restoreLatestSnapshot(currentId)
+                            },
+                            onExportPng = { suggestedName ->
+                                exportPngLauncher.launch(suggestedName)
+                            },
+                            onExportJson = { suggestedName ->
+                                exportJsonLauncher.launch(suggestedName)
+                            },
+                            onExportZip = { suggestedName ->
+                                exportZipLauncher.launch(suggestedName)
+                            },
+                            aiSettings = if (aiActive) aiSettings else null,
+                            onExecuteAiSingleShot = aiExecutor,
+                            onBack = {
+                                activeProjectId = null
+                                exportMessage = null
+                                projects = repository.listProjects()
+                            },
+                        )
+                    }
                 }
 
                 pendingZipImport?.let { pending ->

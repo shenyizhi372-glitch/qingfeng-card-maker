@@ -38,6 +38,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import io.github.shenyizhi372glitch.qingfengcard.kernel.ai.AiFeatureType
+import io.github.shenyizhi372glitch.qingfengcard.kernel.ai.AiSettingsState
+import io.github.shenyizhi372glitch.qingfengcard.kernel.ai.ParsedAiResponse
 import io.github.shenyizhi372glitch.qingfengcard.kernel.inspect.RuntimeDependencyScanner
 import io.github.shenyizhi372glitch.qingfengcard.kernel.lint.LintIssue
 import io.github.shenyizhi372glitch.qingfengcard.kernel.lint.MechanicalLintEngine
@@ -62,6 +65,8 @@ fun CardEditorScreen(
     onExportPng: (String) -> Unit,
     onExportJson: (String) -> Unit,
     onExportZip: (String) -> Unit,
+    aiSettings: AiSettingsState? = null,
+    onExecuteAiSingleShot: (suspend (AiFeatureType, StyleProfile, String) -> Result<ParsedAiResponse>)? = null,
     onBack: () -> Unit,
 ) {
     var card by remember { mutableStateOf(initialCard) }
@@ -77,6 +82,7 @@ fun CardEditorScreen(
     var showStyleDetailDialog by remember { mutableStateOf(false) }
     var lintIssues by remember { mutableStateOf<List<LintIssue>>(emptyList()) }
     var showRegexPairWizard by remember { mutableStateOf(false) }
+    var showAiDialog by remember { mutableStateOf(false) }
 
     val tabs = listOf("基础", "开场白", "世界书", "高级", "预览")
 
@@ -140,6 +146,11 @@ fun CardEditorScreen(
                             }
                         }) {
                             Text("回滚")
+                        }
+                    }
+                    if (aiSettings != null && onExecuteAiSingleShot != null) {
+                        TextButton(onClick = { showAiDialog = true }) {
+                            Text("AI")
                         }
                     }
                     TextButton(onClick = {
@@ -271,6 +282,20 @@ fun CardEditorScreen(
                 card = card.withRegexScripts(updated)
                 showRegexPairWizard = false
             },
+        )
+    }
+
+    if (showAiDialog && aiSettings != null && onExecuteAiSingleShot != null) {
+        AiAssistantDialog(
+            card = card,
+            selectedStyle = selectedStyle,
+            settings = aiSettings,
+            onExecuteSingleShot = { feature, input ->
+                onExecuteAiSingleShot(feature, selectedStyle, input)
+            },
+            onApplyToFirstMes = { text -> card = card.withFirstMes(text) },
+            onApplyToDescription = { text -> card = card.withDescription(text) },
+            onDismiss = { showAiDialog = false },
         )
     }
 

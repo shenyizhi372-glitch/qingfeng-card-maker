@@ -40,6 +40,7 @@ fun CardLibraryScreen(
     onImportClick: () -> Unit,
     onOpenProject: (String) -> Unit,
     onDeleteProject: (String) -> Unit,
+    onOpenSettings: () -> Unit,
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var showCreateDialog by remember { mutableStateOf(false) }
@@ -55,6 +56,11 @@ fun CardLibraryScreen(
         topBar = {
             TopAppBar(
                 title = { Text("清风制卡器 · 卡片库") },
+                actions = {
+                    TextButton(onClick = onOpenSettings) {
+                        Text("设置")
+                    }
+                },
             )
         },
     ) { innerPadding ->
