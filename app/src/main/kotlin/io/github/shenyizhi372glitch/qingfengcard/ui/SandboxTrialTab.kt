@@ -1,10 +1,12 @@
 package io.github.shenyizhi372glitch.qingfengcard.ui
 
+import android.webkit.WebView
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -22,6 +24,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import io.github.shenyizhi372glitch.qingfengcard.kernel.ai.ChatMessage
 import io.github.shenyizhi372glitch.qingfengcard.kernel.ai.ParsedAiResponse
 import io.github.shenyizhi372glitch.qingfengcard.kernel.model.CardDocument
@@ -50,6 +53,18 @@ fun SandboxTrialTab(
         mutableStateOf("""<update>[{"op":"replace","path":"/角色/好感度","value":75}]</update>""")
     }
     var sandboxOutput by remember { mutableStateOf("点击下方按钮在 QuickJS 沙箱执行（仅手动触发）") }
+
+    var statusHtml by remember {
+        mutableStateOf(
+            """
+            <div style="font-family:sans-serif;padding:12px;border-radius:10px;background:#f4f6f8;border:1px solid #d0d7de;">
+              <div style="font-weight:bold;color:#1f2328;margin-bottom:6px;">清风状态栏预览</div>
+              <div style="font-size:13px;color:#57606a;">好感度：60 / 100 · 心情：平静</div>
+            </div>
+            """.trimIndent(),
+        )
+    }
+    var renderedWebHtml by remember { mutableStateOf<String?>(null) }
 
     val scope = rememberCoroutineScope()
 
@@ -222,6 +237,54 @@ fun SandboxTrialTab(
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(12.dp),
             )
+        }
+
+        Text("3. 前端状态栏 HTML 预览（隔离断网 WebView）", style = MaterialTheme.typography.titleSmall)
+        Text(
+            text = "断网、禁 JS、禁文件访问隔离渲染；仅在点击下方按钮后手动预览，绝不自动执行导入卡前端脚本。",
+            style = MaterialTheme.typography.labelSmall,
+        )
+        OutlinedTextField(
+            value = statusHtml,
+            onValueChange = { statusHtml = it },
+            label = { Text("状态栏 HTML / 内联 CSS") },
+            minLines = 3,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(
+                onClick = { renderedWebHtml = null },
+                modifier = Modifier.weight(1f),
+            ) {
+                Text("清空预览")
+            }
+            Button(
+                onClick = { renderedWebHtml = statusHtml },
+                modifier = Modifier.weight(1f),
+            ) {
+                Text("在隔离 WebView 渲染")
+            }
+        }
+        renderedWebHtml?.let { html ->
+            Card(modifier = Modifier.fillMaxWidth()) {
+                AndroidView(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(180.dp),
+                    factory = { ctx ->
+                        WebView(ctx).apply {
+                            settings.javaScriptEnabled = false
+                            settings.allowFileAccess = false
+                            settings.allowContentAccess = false
+                            settings.blockNetworkLoads = true
+                            loadDataWithBaseURL(null, html, "text/html", "utf-8", null)
+                        }
+                    },
+                    update = { webView ->
+                        webView.loadDataWithBaseURL(null, html, "text/html", "utf-8", null)
+                    },
+                )
+            }
         }
     }
 }

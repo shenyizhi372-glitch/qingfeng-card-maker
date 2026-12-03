@@ -50,6 +50,8 @@ import io.github.shenyizhi372glitch.qingfengcard.kernel.model.RegexScript
 import io.github.shenyizhi372glitch.qingfengcard.kernel.model.WorldbookEntry
 import io.github.shenyizhi372glitch.qingfengcard.kernel.preset.ChatCompletionPreset
 import io.github.shenyizhi372glitch.qingfengcard.kernel.preview.MacroPreviewRenderer
+import io.github.shenyizhi372glitch.qingfengcard.kernel.security.CardSecurityAuditor
+import io.github.shenyizhi372glitch.qingfengcard.kernel.security.SecuritySeverity
 import io.github.shenyizhi372glitch.qingfengcard.kernel.style.StylePackCatalog
 import io.github.shenyizhi372glitch.qingfengcard.kernel.style.StyleProfile
 import io.github.shenyizhi372glitch.qingfengcard.kernel.template.EntryTemplateCatalog
@@ -725,6 +727,36 @@ private fun AdvancedTab(
                 Text("运行时依赖台账", style = MaterialTheme.typography.titleSmall)
                 dependencyLines.forEach { line ->
                     Text("• $line", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+
+        val securityFindings = remember(card) { CardSecurityAuditor.audit(card) }
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("卡片脚本安全审计（静态扫描）", style = MaterialTheme.typography.titleSmall)
+                if (securityFindings.isEmpty()) {
+                    Text(
+                        text = "未检出高/中危脚本安全风险。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                } else {
+                    securityFindings.forEach { finding ->
+                        Text(
+                            text = "[${finding.severity.label}] ${finding.location} · ${finding.title}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (finding.severity == SecuritySeverity.HIGH) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                        )
+                        Text(
+                            text = finding.detail,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
                 }
             }
         }
