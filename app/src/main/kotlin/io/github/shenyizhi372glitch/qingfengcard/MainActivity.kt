@@ -121,6 +121,16 @@ class MainActivity : ComponentActivity() {
                         settings = aiSettings,
                         usage = dailyUsage,
                         hasKeyProvider = { providerId -> aiRepo.keyStore.hasKey(providerId) },
+                        onFetchModels = { providerId, baseUrl, typedApiKey ->
+                            runCatching {
+                                val effectiveKey = typedApiKey.trim().ifBlank {
+                                    aiRepo.keyStore.getApiKey(providerId).orEmpty()
+                                }
+                                require(baseUrl.isNotBlank()) { "请先填写 Base URL" }
+                                require(effectiveKey.isNotBlank()) { "请先填写 API Key" }
+                                llmClient.fetchModels(baseUrl = baseUrl, apiKey = effectiveKey)
+                            }
+                        },
                         onToggleAiEnabled = { enabled ->
                             val next = aiSettings.copy(enabled = enabled)
                             aiRepo.saveSettings(next)

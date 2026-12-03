@@ -1,5 +1,6 @@
 package io.github.shenyizhi372glitch.qingfengcard.ui
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -27,6 +28,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -38,6 +40,7 @@ import io.github.shenyizhi372glitch.qingfengcard.kernel.ai.AiSettingsState
 import io.github.shenyizhi372glitch.qingfengcard.kernel.ai.FeatureRouteConfig
 import io.github.shenyizhi372glitch.qingfengcard.kernel.ai.ProviderProfile
 import io.github.shenyizhi372glitch.qingfengcard.kernel.ai.SkillBundleRegistry
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -45,6 +48,7 @@ fun SettingsScreen(
     settings: AiSettingsState,
     usage: DailyUsageState,
     hasKeyProvider: (String) -> Boolean,
+    onFetchModels: suspend (providerId: String, baseUrl: String, typedApiKey: String) -> Result<List<String>>,
     onToggleAiEnabled: (Boolean) -> Unit,
     onSaveProvider: (ProviderProfile, String?) -> Unit,
     onUpdateRoute: (FeatureRouteConfig) -> Unit,
@@ -116,6 +120,11 @@ fun SettingsScreen(
             settings.providers.forEach { provider ->
                 val configured = hasKeyProvider(provider.id)
                 val todayUsed = usage.byProvider[provider.id] ?: 0
+                val modelsHint = if (provider.availableModels.isNotEmpty()) {
+                    " · 已缓存 ${provider.availableModels.size} 个模型"
+                } else {
+                    ""
+                }
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(12.dp)) {
                         Row(
@@ -129,11 +138,11 @@ fun SettingsScreen(
                                 modifier = Modifier.weight(1f),
                             )
                             TextButton(onClick = { editingProvider = provider }) {
-                                Text(if (configured) "编辑 / 换Key" else "配置 Key")
+                                Text(if (configured) "编辑 / 拉取模型" else "配置 Key")
                             }
                         }
                         Text(
-                            text = "默认模型：${provider.defaultModel} · 密钥：${if (configured) "已加密保存" else "未配置"}",
+                            text = "默认模型：${provider.defaultModel} · 密钥：${if (configured) "已加密保存" else "未配置"}$modelsHint",
                             style = MaterialTheme.typography.bodySmall,
                         )
                         Text(
@@ -187,6 +196,9 @@ fun SettingsScreen(
         ProviderEditDialog(
             provider = provider,
             alreadyHasKey = hasKeyProvider(provider.id),
+            onFetchModels = { baseUrl, typedKey ->
+                onFetchModels(provider.id, baseUrl, typedKey)
+            },
             onDismiss = { editingProvider = null },
             onSave = { updated, newKey ->
                 onSaveProvider(updated, newKey)
@@ -212,6 +224,7 @@ fun SettingsScreen(
 private fun ProviderEditDialog(
     provider: ProviderProfile,
     alreadyHasKey: Boolean,
+    onFetchModels: suspend (baseUrl: String, typedApiKey: String) -> Result<List<String>>,
     onDismiss: () -> Unit,
     onSave: (ProviderProfile, String?) -> Unit,
 ) {
@@ -221,6 +234,11 @@ private fun ProviderEditDialog(
     var rpmText by remember { mutableStateOf(provider.rpmLimit.toString()) }
     var rpdText by remember { mutableStateOf(provider.rpdLimit.toString()) }
     var apiKey by remember { mutableStateOf("") }
+    var availableModels by remember { mutableStateOf(provider.availableModels) }
+    var isFetchingModels by remember { mutableStateOf(false) }
+    var fetchMessage by remember { mutableStateOf<String?>(null) }
+
+    val scope = rememberCoroutineScope()
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -245,19 +263,75 @@ private fun ProviderEditDialog(
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
-                    value = defaultModel,
-                    onValueChange = { defaultModel = it },
-                    label = { Text("默认模型") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
                     value = apiKey,
                     onValueChange = { apiKey = it },
                     label = {
-                        Text(if (alreadyHasKey) "新 API Key（留空保持原密钥）" else "API Key（将加密保存）")
+                        Text(if (alreadyHasKey) "新 API Key（留空则沿用已保存密钥）" else "API Key（将加密保存）")
                     },
                     visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                OutlinedButton(
+                    enabled = !isFetchingModels,
+                    onClick = {
+                        isFetchingModels = true
+                        fetchMessage = null
+                        scope.launch {
+                            val result = onFetchModels(baseUrl, apiKey)
+                            isFetchingModels = false
+                            result
+                                .onSuccess { models ->
+                                    availableModels = models
+                                    fetchMessage = "拉取成功：共 ${models.size} 个模型（点选下方即可填入）"
+                                    if (defaultModel.isBlank() && models.isNotEmpty()) {
+                                        defaultModel = models.first()
+                                    }
+                                }
+                                .onFailure { err ->
+                                    fetchMessage = err.message ?: "拉取模型失败"
+                                }
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(if (isFetchingModels) "正在拉取模型列表..." else "拉取模型列表 (/models)")
+                }
+
+                fetchMessage?.let { msg ->
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (availableModels.isNotEmpty() && !msg.contains("失败")) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.error
+                        },
+                    )
+                }
+
+                if (availableModels.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        availableModels.forEach { modelId ->
+                            FilterChip(
+                                selected = modelId == defaultModel,
+                                onClick = { defaultModel = modelId },
+                                label = { Text(modelId) },
+                            )
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = defaultModel,
+                    onValueChange = { defaultModel = it },
+                    label = { Text("默认模型") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -287,6 +361,7 @@ private fun ProviderEditDialog(
                     defaultModel = defaultModel.trim().ifBlank { provider.defaultModel },
                     rpmLimit = rpmText.toIntOrNull() ?: provider.rpmLimit,
                     rpdLimit = rpdText.toIntOrNull() ?: provider.rpdLimit,
+                    availableModels = availableModels,
                 )
                 onSave(updated, apiKey.takeIf { it.isNotBlank() })
             }) {
@@ -310,21 +385,51 @@ private fun RouteEditDialog(
     var model by remember { mutableStateOf(route.model) }
     var tempText by remember { mutableStateOf(route.temperature.toString()) }
 
+    val selectedProvider = providers.firstOrNull { it.id == selectedProviderId }
+    val candidateModels = selectedProvider?.availableModels.orEmpty()
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("路由设置：${route.feature.displayName}") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 Text("选择供应商：", style = MaterialTheme.typography.labelMedium)
-                providers.forEach { p ->
-                    FilterChip(
-                        selected = p.id == selectedProviderId,
-                        onClick = {
-                            selectedProviderId = p.id
-                            model = p.defaultModel
-                        },
-                        label = { Text(p.name) },
-                    )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    providers.forEach { p ->
+                        FilterChip(
+                            selected = p.id == selectedProviderId,
+                            onClick = {
+                                selectedProviderId = p.id
+                                model = p.defaultModel
+                            },
+                            label = { Text(p.name) },
+                        )
+                    }
+                }
+                if (candidateModels.isNotEmpty()) {
+                    Text("已拉取模型（点选）：", style = MaterialTheme.typography.labelMedium)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        candidateModels.forEach { m ->
+                            FilterChip(
+                                selected = m == model,
+                                onClick = { model = m },
+                                label = { Text(m) },
+                            )
+                        }
+                    }
                 }
                 OutlinedTextField(
                     value = model,

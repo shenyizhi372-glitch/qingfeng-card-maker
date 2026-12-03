@@ -92,4 +92,31 @@ class M2AiKernelTest {
         assertTrue(fallback.isRawFallback)
         assertEquals(brokenPayload, fallback.content)
     }
+
+    @Test
+    fun `OpenAiModelListParser parses OpenAI and Gemini model payloads`() {
+        val openAiJson = """
+            {
+              "object": "list",
+              "data": [
+                {"id": "deepseek-reasoner"},
+                {"id": "deepseek-chat"},
+                {"id": "deepseek-chat"}
+              ]
+            }
+        """.trimIndent()
+        assertEquals(listOf("deepseek-chat", "deepseek-reasoner"), OpenAiModelListParser.parse(openAiJson))
+
+        val geminiJson = """
+            {
+              "models": [
+                {"name": "models/gemini-2.5-pro"},
+                {"name": "models/gemini-2.5-flash"}
+              ]
+            }
+        """.trimIndent()
+        assertEquals(listOf("gemini-2.5-flash", "gemini-2.5-pro"), OpenAiModelListParser.parse(geminiJson))
+
+        assertTrue(OpenAiModelListParser.parse("invalid").isEmpty())
+    }
 }

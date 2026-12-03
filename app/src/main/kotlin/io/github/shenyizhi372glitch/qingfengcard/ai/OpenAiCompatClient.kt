@@ -1,6 +1,7 @@
 package io.github.shenyizhi372glitch.qingfengcard.ai
 
 import io.github.shenyizhi372glitch.qingfengcard.kernel.ai.ChatMessage
+import io.github.shenyizhi372glitch.qingfengcard.kernel.ai.OpenAiModelListParser
 import io.github.shenyizhi372glitch.qingfengcard.kernel.ai.OpenAiResponseParser
 import io.github.shenyizhi372glitch.qingfengcard.kernel.ai.ParsedAiResponse
 import io.github.shenyizhi372glitch.qingfengcard.kernel.ai.ProviderProfile
@@ -29,6 +30,11 @@ private data class OpenAiChatRequest(
  * without touching UI or prompt assembly logic.
  */
 interface LlmTransportAdapter {
+    suspend fun fetchModels(
+        baseUrl: String,
+        apiKey: String,
+    ): List<String>
+
     suspend fun sendSingleShot(
         provider: ProviderProfile,
         apiKey: String,
@@ -50,6 +56,34 @@ class OpenAiCompatClient : LlmTransportAdapter {
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(90, TimeUnit.SECONDS)
         .build()
+
+    override suspend fun fetchModels(
+        baseUrl: String,
+        apiKey: String,
+    ): List<String> = withContext(Dispatchers.IO) {
+        val cleanBase = baseUrl.trim().trimEnd('/')
+            .removeSuffix("/chat/completions")
+            .trimEnd('/')
+        val url = if (cleanBase.endsWith("/models")) cleanBase else "$cleanBase/models"
+
+        val request = Request.Builder()
+            .url(url)
+            .header("Authorization", "Bearer $apiKey")
+            .get()
+            .build()
+
+        client.newCall(request).execute().use { response ->
+            val rawBody = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                throw IllegalStateException("拉取模型列表失败 HTTP ${response.code}：${rawBody.take(200)}")
+            }
+            val models = OpenAiModelListParser.parse(rawBody)
+            if (models.isEmpty()) {
+                throw IllegalStateException("接口返回成功但未解析到可用模型（请检查 URL 是否为 OpenAI 兼容端点）")
+            }
+            models
+        }
+    }
 
     override suspend fun sendSingleShot(
         provider: ProviderProfile,

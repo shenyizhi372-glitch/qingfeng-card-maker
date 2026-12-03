@@ -16,6 +16,7 @@ data class ProviderProfile(
     val rpmLimit: Int = 10,
     val rpdLimit: Int = 100,
     val isGeminiCompat: Boolean = false,
+    val availableModels: List<String> = emptyList(),
 )
 
 @Serializable
@@ -155,5 +156,38 @@ object OpenAiResponseParser {
                 isRawFallback = true,
             )
         }
+    }
+}
+
+/**
+ * Parses OpenAI `/models` (`data[].id`) and Gemini-style (`models[].name`) model list responses.
+ */
+object OpenAiModelListParser {
+    private val json = Json { ignoreUnknownKeys = true }
+
+    fun parse(rawBody: String): List<String> {
+        val trimmed = rawBody.trim()
+        if (trimmed.isEmpty()) return emptyList()
+
+        return runCatching {
+            val root = json.parseToJsonElement(trimmed).jsonObject
+            val openAiData = root["data"] as? JsonArray
+            if (openAiData != null) {
+                return@runCatching openAiData.mapNotNull { item ->
+                    ((item as? JsonObject)?.get("id") as? JsonPrimitive)?.content?.trim()
+                }.filter { it.isNotEmpty() }.distinct().sorted()
+            }
+
+            val geminiModels = root["models"] as? JsonArray
+            if (geminiModels != null) {
+                return@runCatching geminiModels.mapNotNull { item ->
+                    ((item as? JsonObject)?.get("name") as? JsonPrimitive)?.content
+                        ?.removePrefix("models/")
+                        ?.trim()
+                }.filter { it.isNotEmpty() }.distinct().sorted()
+            }
+
+            emptyList()
+        }.getOrElse { emptyList() }
     }
 }
