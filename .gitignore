@@ -27,6 +27,7 @@ captures/
 key.properties
 
 # Kotlin / Java
+.kotlin/
 hs_err_pid*
 replay_pid*
 
