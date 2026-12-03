@@ -235,6 +235,24 @@ data class CardDocument(
 
     fun withTags(newTags: List<String>): CardDocument = withDataStringList("tags", newTags)
 
+    fun readRegexScripts(): List<RegexScript> {
+        val array = extensionsObject?.get("regex_scripts") as? JsonArray ?: return emptyList()
+        return array.mapNotNull { element ->
+            runCatching { compactJson.decodeFromJsonElement(RegexScript.serializer(), element) }.getOrNull()
+        }
+    }
+
+    fun withRegexScripts(scripts: List<RegexScript>): CardDocument {
+        val currentExt = extensionsObject ?: buildJsonObject { }
+        val encodedArray = buildJsonArray {
+            scripts.forEach { script ->
+                add(compactJson.encodeToJsonElement(RegexScript.serializer(), script))
+            }
+        }
+        val updatedExt = upsertJsonField(currentExt, "regex_scripts", encodedArray)
+        return withDataElement("extensions", updatedExt)
+    }
+
     fun toJsonString(pretty: Boolean = false): String {
         val formatter = if (pretty) prettyJson else compactJson
         return formatter.encodeToString(JsonObject.serializer(), raw)

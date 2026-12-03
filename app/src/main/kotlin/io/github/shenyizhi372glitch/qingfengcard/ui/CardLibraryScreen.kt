@@ -79,7 +79,7 @@ fun CardLibraryScreen(
                     onClick = onImportClick,
                     modifier = Modifier.weight(1f),
                 ) {
-                    Text("导入 PNG / JSON")
+                    Text("导入卡 / ZIP")
                 }
             }
 

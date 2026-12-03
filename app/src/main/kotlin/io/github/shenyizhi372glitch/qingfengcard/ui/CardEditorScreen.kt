@@ -1,7 +1,10 @@
 package io.github.shenyizhi372glitch.qingfengcard.ui
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -14,6 +17,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -35,9 +39,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.github.shenyizhi372glitch.qingfengcard.kernel.inspect.RuntimeDependencyScanner
+import io.github.shenyizhi372glitch.qingfengcard.kernel.lint.LintIssue
+import io.github.shenyizhi372glitch.qingfengcard.kernel.lint.MechanicalLintEngine
 import io.github.shenyizhi372glitch.qingfengcard.kernel.model.CardDocument
+import io.github.shenyizhi372glitch.qingfengcard.kernel.model.RegexScript
 import io.github.shenyizhi372glitch.qingfengcard.kernel.model.WorldbookEntry
 import io.github.shenyizhi372glitch.qingfengcard.kernel.preview.MacroPreviewRenderer
+import io.github.shenyizhi372glitch.qingfengcard.kernel.style.StylePackCatalog
+import io.github.shenyizhi372glitch.qingfengcard.kernel.style.StyleProfile
+import io.github.shenyizhi372glitch.qingfengcard.kernel.template.EntryTemplateCatalog
 import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -51,6 +61,7 @@ fun CardEditorScreen(
     onRestoreSnapshot: () -> CardDocument?,
     onExportPng: (String) -> Unit,
     onExportJson: (String) -> Unit,
+    onExportZip: (String) -> Unit,
     onBack: () -> Unit,
 ) {
     var card by remember { mutableStateOf(initialCard) }
@@ -62,6 +73,11 @@ fun CardEditorScreen(
     var isNewEntry by remember { mutableStateOf(false) }
     var previewUserName by remember { mutableStateOf("User") }
 
+    var selectedStyle by remember { mutableStateOf(StylePackCatalog.defaultProfile()) }
+    var showStyleDetailDialog by remember { mutableStateOf(false) }
+    var lintIssues by remember { mutableStateOf<List<LintIssue>>(emptyList()) }
+    var showRegexPairWizard by remember { mutableStateOf(false) }
+
     val tabs = listOf("基础", "开场白", "世界书", "高级", "预览")
 
     // Debounced auto-save draft to disk so background kills never lose edits.
@@ -70,6 +86,16 @@ fun CardEditorScreen(
         delay(350)
         onAutoSaveDraft(card)
         draftStateLabel = "草稿已自动保存"
+    }
+
+    // Debounced offline mechanical lint on opening & description text.
+    LaunchedEffect(card.firstMes, card.description, selectedStyle) {
+        delay(350)
+        val combined = buildString {
+            if (card.firstMes.isNotBlank()) appendLine(card.firstMes)
+            if (card.description.isNotBlank()) appendLine(card.description)
+        }
+        lintIssues = MechanicalLintEngine.lint(combined, selectedStyle)
     }
 
     val dependencyReport = remember(card) { RuntimeDependencyScanner.scan(card) }
@@ -141,11 +167,21 @@ fun CardEditorScreen(
                 }
             }
 
+            // Style selector + offline lint status bar (visible on Basic and Greetings tabs)
+            if (selectedTab == 0 || selectedTab == 1) {
+                StyleAndLintBar(
+                    selectedStyle = selectedStyle,
+                    lintIssues = lintIssues,
+                    onSelectStyle = { selectedStyle = it },
+                    onShowStyleDetail = { showStyleDetailDialog = true },
+                )
+            }
+
             if (!exportStatusMessage.isNullOrBlank()) {
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
                 ) {
                     Text(
                         text = exportStatusMessage,
@@ -179,7 +215,22 @@ fun CardEditorScreen(
                         card = card.withWorldbookEntries(updated)
                     },
                 )
-                3 -> AdvancedTab(card = card, dependencyLines = dependencyReport.summaryLines, onChange = { card = it })
+                3 -> AdvancedTab(
+                    card = card,
+                    dependencyLines = dependencyReport.summaryLines,
+                    onChange = { card = it },
+                    onOpenRegexWizard = { showRegexPairWizard = true },
+                    onToggleRegex = { scriptId ->
+                        val updated = card.readRegexScripts().map { s ->
+                            if (s.id == scriptId) s.copy(disabled = !s.disabled) else s
+                        }
+                        card = card.withRegexScripts(updated)
+                    },
+                    onDeleteRegex = { scriptId ->
+                        val updated = card.readRegexScripts().filterNot { it.id == scriptId }
+                        card = card.withRegexScripts(updated)
+                    },
+                )
                 4 -> PreviewTab(
                     card = card,
                     userName = previewUserName,
@@ -200,6 +251,25 @@ fun CardEditorScreen(
                 if (idx >= 0) current[idx] = saved else current.add(saved)
                 card = card.withWorldbookEntries(current)
                 editingEntry = null
+            },
+        )
+    }
+
+    if (showStyleDetailDialog) {
+        StyleDetailDialog(
+            profile = selectedStyle,
+            lintIssues = lintIssues,
+            onDismiss = { showStyleDetailDialog = false },
+        )
+    }
+
+    if (showRegexPairWizard) {
+        RegexPairWizardDialog(
+            onDismiss = { showRegexPairWizard = false },
+            onConfirm = { newPair ->
+                val updated = card.readRegexScripts() + newPair
+                card = card.withRegexScripts(updated)
+                showRegexPairWizard = false
             },
         )
     }
@@ -227,18 +297,26 @@ fun CardEditorScreen(
                 }
             },
             confirmButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = {
-                        showExportDialog = false
-                        onExportJson("$baseFileName.json")
-                    }) {
-                        Text("导出 JSON")
-                    }
-                    Button(onClick = {
-                        showExportDialog = false
-                        onExportPng("$baseFileName.png")
-                    }) {
-                        Text("导出 PNG")
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = {
+                            showExportDialog = false
+                            onExportJson("$baseFileName.json")
+                        }) {
+                            Text("导出 JSON")
+                        }
+                        OutlinedButton(onClick = {
+                            showExportDialog = false
+                            onExportZip("$baseFileName.zip")
+                        }) {
+                            Text("导出 ZIP")
+                        }
+                        Button(onClick = {
+                            showExportDialog = false
+                            onExportPng("$baseFileName.png")
+                        }) {
+                            Text("导出 PNG")
+                        }
                     }
                 }
             },
@@ -248,6 +326,62 @@ fun CardEditorScreen(
                 }
             },
         )
+    }
+}
+
+@Composable
+private fun StyleAndLintBar(
+    selectedStyle: StyleProfile,
+    lintIssues: List<LintIssue>,
+    onSelectStyle: (StyleProfile) -> Unit,
+    onShowStyleDetail: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            StylePackCatalog.builtInProfiles.forEach { profile ->
+                FilterChip(
+                    selected = profile.id == selectedStyle.id,
+                    onClick = { onSelectStyle(profile) },
+                    label = { Text(profile.name) },
+                )
+            }
+        }
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val summary = if (lintIssues.isEmpty()) {
+                    "离线检查（${selectedStyle.name}）：未发现机械套话问题"
+                } else {
+                    "离线检查（${selectedStyle.name}）：命中 ${lintIssues.size} 处 · ${lintIssues.first().message}"
+                }
+                Text(
+                    text = summary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (lintIssues.isEmpty()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = onShowStyleDetail) {
+                    Text("详情/示例")
+                }
+            }
+        }
     }
 }
 
@@ -325,6 +459,21 @@ private fun GreetingsTab(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            EntryTemplateCatalog.macroShortcuts.forEach { shortcut ->
+                OutlinedButton(
+                    onClick = { onChange(card.withFirstMes(card.firstMes + shortcut.token)) },
+                ) {
+                    Text("+ ${shortcut.label}")
+                }
+            }
+        }
+
         OutlinedTextField(
             value = card.firstMes,
             onValueChange = { onChange(card.withFirstMes(it)) },
@@ -408,7 +557,7 @@ private fun WorldbookTab(
         if (entries.isEmpty()) {
             Card(modifier = Modifier.fillMaxWidth()) {
                 Text(
-                    text = "暂无世界书条目，点击右上角「新增条目」添加设定。",
+                    text = "暂无世界书条目，点击右上角「新增条目」添加设定（内置 8 种骨架模板可一键套用）。",
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.padding(16.dp),
                 )
@@ -455,7 +604,11 @@ private fun AdvancedTab(
     card: CardDocument,
     dependencyLines: List<String>,
     onChange: (CardDocument) -> Unit,
+    onOpenRegexWizard: () -> Unit,
+    onToggleRegex: (String) -> Unit,
+    onDeleteRegex: (String) -> Unit,
 ) {
+    val regexScripts = card.readRegexScripts()
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -477,6 +630,61 @@ private fun AdvancedTab(
             minLines = 4,
             modifier = Modifier.fillMaxWidth(),
         )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("角色卡正则脚本 (${regexScripts.size})", style = MaterialTheme.typography.titleSmall)
+            Button(onClick = onOpenRegexWizard) {
+                Text("配对向导")
+            }
+        }
+
+        if (regexScripts.isEmpty()) {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = "暂无角色卡正则脚本。可点「配对向导」一键生成标准的「隐藏(对AI)+渲染(对用户)」配对脚本。",
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(12.dp),
+                )
+            }
+        } else {
+            regexScripts.forEach { script ->
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        val modeLabel = when {
+                            script.promptOnly -> "仅提示词(隐藏)"
+                            script.markdownOnly -> "仅显示(渲染)"
+                            else -> "常规"
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "${script.scriptName} · $modeLabel",
+                                style = MaterialTheme.typography.titleSmall,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(onClick = { onToggleRegex(script.id) }) {
+                                Text(if (script.disabled) "启用" else "停用")
+                            }
+                            TextButton(onClick = { onDeleteRegex(script.id) }) {
+                                Text("删除")
+                            }
+                        }
+                        Text(
+                            text = "匹配：${script.findRegex}",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+            }
+        }
+
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("运行时依赖台账", style = MaterialTheme.typography.titleSmall)
@@ -529,6 +737,7 @@ private fun PreviewTab(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun WorldbookEntryDialog(
     entry: WorldbookEntry,
@@ -551,6 +760,27 @@ private fun WorldbookEntryDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                Text("套用骨架模板：", style = MaterialTheme.typography.labelMedium)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    EntryTemplateCatalog.templates.forEach { tpl ->
+                        FilterChip(
+                            selected = false,
+                            onClick = {
+                                if (comment.isBlank()) comment = tpl.defaultComment
+                                if (keysText.isBlank() && tpl.defaultKeys.isNotEmpty()) {
+                                    keysText = tpl.defaultKeys.joinToString(", ")
+                                }
+                                constant = tpl.defaultConstant
+                                content = tpl.skeletonContent
+                            },
+                            label = { Text(tpl.title) },
+                        )
+                    }
+                }
+
                 OutlinedTextField(
                     value = comment,
                     onValueChange = { comment = it },
@@ -619,6 +849,103 @@ private fun WorldbookEntryDialog(
             TextButton(onClick = onDismiss) {
                 Text("取消")
             }
+        },
+    )
+}
+
+@Composable
+private fun StyleDetailDialog(
+    profile: StyleProfile,
+    lintIssues: List<LintIssue>,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("文风档案：${profile.name}") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(profile.description, style = MaterialTheme.typography.bodySmall)
+                Text("建议做法：", style = MaterialTheme.typography.titleSmall)
+                profile.positiveRules.forEach { Text("• $it", style = MaterialTheme.typography.bodySmall) }
+                Text("避免做法：", style = MaterialTheme.typography.titleSmall)
+                profile.negativeRules.forEach { Text("• $it", style = MaterialTheme.typography.bodySmall) }
+                Text("示例段落：", style = MaterialTheme.typography.titleSmall)
+                profile.sampleParagraphs.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
+                if (lintIssues.isNotEmpty()) {
+                    Text("当前检查命中（最多展示 8 条）：", style = MaterialTheme.typography.titleSmall)
+                    lintIssues.take(8).forEach { issue ->
+                        Text("• [${issue.category.label}] ${issue.message}", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = onDismiss) { Text("知道了") }
+        },
+    )
+}
+
+@Composable
+private fun RegexPairWizardDialog(
+    onDismiss: () -> Unit,
+    onConfirm: (List<RegexScript>) -> Unit,
+) {
+    var baseName by remember { mutableStateOf("状态栏") }
+    var tagRegex by remember { mutableStateOf("""<status>([\s\S]*?)</status>""") }
+    var htmlReplacement by remember { mutableStateOf("""<div class="qf-status">$1</div>""") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("正则配对向导（隐藏 + 渲染）") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "自动生成两条酒馆规范脚本：1) promptOnly 对 AI 隐藏标签；2) markdownOnly 对用户渲染 HTML。",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                OutlinedTextField(
+                    value = baseName,
+                    onValueChange = { baseName = it },
+                    label = { Text("配对名称") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = tagRegex,
+                    onValueChange = { tagRegex = it },
+                    label = { Text("匹配正则 (findRegex)") },
+                    minLines = 2,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = htmlReplacement,
+                    onValueChange = { htmlReplacement = it },
+                    label = { Text("替换 HTML (replaceString)") },
+                    minLines = 3,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    onConfirm(
+                        RegexScript.createHiddenAndRenderPair(
+                            baseName = baseName,
+                            tagRegex = tagRegex,
+                            htmlReplacement = htmlReplacement,
+                        ),
+                    )
+                },
+            ) {
+                Text("生成配对脚本")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消") }
         },
     )
 }

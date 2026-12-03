@@ -4,6 +4,8 @@ import android.content.Context
 import android.net.Uri
 import io.github.shenyizhi372glitch.qingfengcard.kernel.inspect.RuntimeDependencyReport
 import io.github.shenyizhi372glitch.qingfengcard.kernel.inspect.RuntimeDependencyScanner
+import io.github.shenyizhi372glitch.qingfengcard.kernel.interop.ImportedProjectZip
+import io.github.shenyizhi372glitch.qingfengcard.kernel.interop.ProjectZipInterop
 import io.github.shenyizhi372glitch.qingfengcard.kernel.model.CardDocument
 import io.github.shenyizhi372glitch.qingfengcard.kernel.png.PngCardCodec
 import java.io.ByteArrayOutputStream
@@ -25,6 +27,11 @@ data class CardProjectSummary(
 data class ImportedCardResult(
     val projectId: String,
     val warningMessage: String? = null,
+)
+
+data class PendingZipImport(
+    val imported: ImportedProjectZip,
+    val existingConflictProject: CardProjectSummary?,
 )
 
 class CardWorkspaceRepository(private val context: Context) {
@@ -177,6 +184,61 @@ class CardWorkspaceRepository(private val context: Context) {
             out.flush()
         } ?: throw IllegalStateException("无法写入目标文件")
         return "JSON 导出成功（${jsonBytes.size / 1024} KB）"
+    }
+
+    fun exportZipToUri(id: String, uri: Uri): String {
+        val doc = loadCard(id)
+        val avatarBytes = avatarFile(id).takeIf { it.isFile }?.readBytes()
+        val zipBytes = ProjectZipInterop.exportZip(
+            card = doc,
+            avatarPng = avatarBytes,
+            updatedAtMillis = System.currentTimeMillis(),
+        )
+        context.contentResolver.openOutputStream(uri)?.use { out ->
+            out.write(zipBytes)
+            out.flush()
+        } ?: throw IllegalStateException("无法写入目标 ZIP 文件")
+        return "工程 ZIP 导出成功（${zipBytes.size / 1024} KB）"
+    }
+
+    fun isZipUri(uri: Uri): Boolean {
+        val header = ByteArray(4)
+        val read = context.contentResolver.openInputStream(uri)?.use { it.read(header) } ?: return false
+        return read == 4 &&
+            header[0] == 0x50.toByte() &&
+            header[1] == 0x4B.toByte() &&
+            header[2] == 0x03.toByte() &&
+            header[3] == 0x04.toByte()
+    }
+
+    fun inspectZipFromUri(uri: Uri): PendingZipImport {
+        val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            ?: throw IllegalStateException("无法读取所选 ZIP 文件")
+        val imported = ProjectZipInterop.importZip(bytes)
+        val importedName = imported.card.name.trim()
+        val conflict = if (importedName.isNotEmpty()) {
+            listProjects().firstOrNull { it.name.equals(importedName, ignoreCase = true) }
+        } else {
+            null
+        }
+        return PendingZipImport(imported = imported, existingConflictProject = conflict)
+    }
+
+    fun commitImportedZip(pending: PendingZipImport, overwriteProjectId: String?): String {
+        val targetId = overwriteProjectId ?: UUID.randomUUID().toString()
+        val dir = projectDir(targetId).apply { mkdirs() }
+        if (overwriteProjectId != null) {
+            runCatching {
+                val old = loadCard(overwriteProjectId)
+                saveSnapshot(overwriteProjectId, old)
+            }
+        }
+        File(dir, "card.json").writeText(pending.imported.card.toJsonString(pretty = true), Charsets.UTF_8)
+        val avatar = pending.imported.avatarPng
+        if (avatar != null && avatar.isNotEmpty()) {
+            File(dir, "avatar.png").writeBytes(avatar)
+        }
+        return targetId
     }
 
     private fun isPngBytes(bytes: ByteArray): Boolean {
