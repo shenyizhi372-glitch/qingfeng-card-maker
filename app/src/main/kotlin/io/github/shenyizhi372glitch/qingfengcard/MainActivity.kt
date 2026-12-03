@@ -23,14 +23,18 @@ import io.github.shenyizhi372glitch.qingfengcard.ai.AiSettingsRepository
 import io.github.shenyizhi372glitch.qingfengcard.ai.OpenAiCompatClient
 import io.github.shenyizhi372glitch.qingfengcard.data.CardWorkspaceRepository
 import io.github.shenyizhi372glitch.qingfengcard.data.PendingZipImport
+import io.github.shenyizhi372glitch.qingfengcard.data.PresetRepository
 import io.github.shenyizhi372glitch.qingfengcard.kernel.ai.AiFeatureType
 import io.github.shenyizhi372glitch.qingfengcard.kernel.ai.AiPromptAssembler
+import io.github.shenyizhi372glitch.qingfengcard.kernel.ai.ChatMessage
 import io.github.shenyizhi372glitch.qingfengcard.kernel.ai.ParsedAiResponse
 import io.github.shenyizhi372glitch.qingfengcard.kernel.ai.QuotaDecision
 import io.github.shenyizhi372glitch.qingfengcard.kernel.ai.QuotaGuard
+import io.github.shenyizhi372glitch.qingfengcard.kernel.preset.ChatCompletionPreset
 import io.github.shenyizhi372glitch.qingfengcard.kernel.style.StyleProfile
 import io.github.shenyizhi372glitch.qingfengcard.ui.CardEditorScreen
 import io.github.shenyizhi372glitch.qingfengcard.ui.CardLibraryScreen
+import io.github.shenyizhi372glitch.qingfengcard.ui.PresetLibraryScreen
 import io.github.shenyizhi372glitch.qingfengcard.ui.SettingsScreen
 
 class MainActivity : ComponentActivity() {
@@ -38,6 +42,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val repository = CardWorkspaceRepository(applicationContext)
+        val presetRepo = PresetRepository(applicationContext)
         val aiRepo = AiSettingsRepository(applicationContext)
         val llmClient = OpenAiCompatClient()
         val quotaGuard = QuotaGuard()
@@ -47,9 +52,17 @@ class MainActivity : ComponentActivity() {
                 var projects by remember { mutableStateOf(repository.listProjects()) }
                 var activeProjectId by remember { mutableStateOf<String?>(null) }
                 var showSettings by remember { mutableStateOf(false) }
+                var showPresets by remember { mutableStateOf(false) }
                 var libraryMessage by remember { mutableStateOf<String?>(null) }
                 var exportMessage by remember { mutableStateOf<String?>(null) }
+                var presetMessage by remember { mutableStateOf<String?>(null) }
                 var pendingZipImport by remember { mutableStateOf<PendingZipImport?>(null) }
+
+                var presets by remember { mutableStateOf(presetRepo.listPresets()) }
+                var activePresetId by remember { mutableStateOf(presetRepo.getActivePresetId()) }
+                val activePreset = remember(presets, activePresetId) {
+                    presets.firstOrNull { it.id == activePresetId }
+                }
 
                 var aiSettings by remember { mutableStateOf(aiRepo.loadSettings()) }
                 var dailyUsage by remember { mutableStateOf(aiRepo.loadTodayUsage()) }
@@ -89,6 +102,21 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                val importPresetLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.OpenDocument(),
+                ) { uri ->
+                    if (uri == null) return@rememberLauncherForActivityResult
+                    runCatching { presetRepo.importPresetFromUri(uri) }
+                        .onSuccess { imported ->
+                            presets = presetRepo.listPresets()
+                            activePresetId = imported.id
+                            presetMessage = "已导入并挂载预设：${imported.fileName}（共 ${imported.prompts.size} 条）"
+                        }
+                        .onFailure { err ->
+                            presetMessage = "导入预设失败：${err.message}"
+                        }
+                }
+
                 val exportPngLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.CreateDocument("image/png"),
                 ) { uri ->
@@ -116,37 +144,61 @@ class MainActivity : ComponentActivity() {
                         .getOrElse { "导出 ZIP 失败：${it.message}" }
                 }
 
-                if (showSettings) {
-                    SettingsScreen(
-                        settings = aiSettings,
-                        usage = dailyUsage,
-                        hasKeyProvider = { providerId -> aiRepo.keyStore.hasKey(providerId) },
-                        onFetchModels = { providerId, baseUrl, typedApiKey ->
-                            runCatching {
-                                val effectiveKey = typedApiKey.trim().ifBlank {
-                                    aiRepo.keyStore.getApiKey(providerId).orEmpty()
+                when {
+                    showSettings -> {
+                        SettingsScreen(
+                            settings = aiSettings,
+                            usage = dailyUsage,
+                            hasKeyProvider = { providerId -> aiRepo.keyStore.hasKey(providerId) },
+                            onFetchModels = { providerId, baseUrl, typedApiKey ->
+                                runCatching {
+                                    val effectiveKey = typedApiKey.trim().ifBlank {
+                                        aiRepo.keyStore.getApiKey(providerId).orEmpty()
+                                    }
+                                    require(baseUrl.isNotBlank()) { "请先填写 Base URL" }
+                                    require(effectiveKey.isNotBlank()) { "请先填写 API Key" }
+                                    llmClient.fetchModels(baseUrl = baseUrl, apiKey = effectiveKey)
                                 }
-                                require(baseUrl.isNotBlank()) { "请先填写 Base URL" }
-                                require(effectiveKey.isNotBlank()) { "请先填写 API Key" }
-                                llmClient.fetchModels(baseUrl = baseUrl, apiKey = effectiveKey)
-                            }
-                        },
-                        onToggleAiEnabled = { enabled ->
-                            val next = aiSettings.copy(enabled = enabled)
-                            aiRepo.saveSettings(next)
-                            aiSettings = next
-                        },
-                        onSaveProvider = { provider, newKey ->
-                            aiSettings = aiRepo.updateProvider(aiSettings, provider, newKey)
-                        },
-                        onUpdateRoute = { route ->
-                            aiSettings = aiRepo.updateRoute(aiSettings, route)
-                        },
-                        onBack = { showSettings = false },
-                    )
-                } else {
-                    val currentId = activeProjectId
-                    if (currentId == null) {
+                            },
+                            onToggleAiEnabled = { enabled ->
+                                val next = aiSettings.copy(enabled = enabled)
+                                aiRepo.saveSettings(next)
+                                aiSettings = next
+                            },
+                            onSaveProvider = { provider, newKey ->
+                                aiSettings = aiRepo.updateProvider(aiSettings, provider, newKey)
+                            },
+                            onUpdateRoute = { route ->
+                                aiSettings = aiRepo.updateRoute(aiSettings, route)
+                            },
+                            onBack = { showSettings = false },
+                        )
+                    }
+
+                    showPresets -> {
+                        PresetLibraryScreen(
+                            presets = presets,
+                            activePresetId = activePresetId,
+                            statusMessage = presetMessage,
+                            onImportPresetClick = {
+                                importPresetLauncher.launch(arrayOf("application/json", "*/*"))
+                            },
+                            onSelectActivePreset = { id ->
+                                presetRepo.setActivePresetId(id)
+                                activePresetId = id
+                                presetMessage = if (id == null) "已取消挂载预设" else "已切换当前挂载预设"
+                            },
+                            onDeletePreset = { id ->
+                                presetRepo.deletePreset(id)
+                                presets = presetRepo.listPresets()
+                                activePresetId = presetRepo.getActivePresetId()
+                                presetMessage = "已删除预设"
+                            },
+                            onBack = { showPresets = false },
+                        )
+                    }
+
+                    activeProjectId == null -> {
                         CardLibraryScreen(
                             projects = projects,
                             statusMessage = libraryMessage,
@@ -168,9 +220,16 @@ class MainActivity : ComponentActivity() {
                                 projects = repository.listProjects()
                                 libraryMessage = "已删除项目"
                             },
+                            onOpenPresets = {
+                                presetMessage = null
+                                showPresets = true
+                            },
                             onOpenSettings = { showSettings = true },
                         )
-                    } else {
+                    }
+
+                    else -> {
+                        val currentId = activeProjectId!!
                         val initialCard = remember(currentId) { repository.loadCard(currentId) }
                         val initialSnapCount = remember(currentId) { repository.listSnapshotCount(currentId) }
 
@@ -196,6 +255,7 @@ class MainActivity : ComponentActivity() {
                                             card = latestCard,
                                             style = style,
                                             userInput = input,
+                                            preset = activePreset,
                                         )
                                         quotaGuard.recordRequest(provider.id)
                                         val parsed = llmClient.sendSingleShot(
@@ -207,6 +267,37 @@ class MainActivity : ComponentActivity() {
                                             maxTokens = route.maxTokens,
                                         )
                                         dailyUsage = aiRepo.recordUsage(provider.id, feature)
+                                        parsed
+                                    }
+                                }
+                            }
+
+                        val trialSender: (suspend (List<ChatMessage>, ChatCompletionPreset?) -> Result<ParsedAiResponse>)? =
+                            if (!aiActive) {
+                                null
+                            } else {
+                                { messages, preset ->
+                                    runCatching {
+                                        val route = aiSettings.routeFor(AiFeatureType.GENERATE_OPENING)
+                                        val provider = aiSettings.providerById(route.providerId)
+                                            ?: error("找不到供应商：${route.providerId}")
+                                        val apiKey = aiRepo.keyStore.getApiKey(provider.id)
+                                            ?: error("供应商「${provider.name}」尚未配置 API Key")
+                                        val usedToday = dailyUsage.byProvider[provider.id] ?: 0
+                                        when (val decision = quotaGuard.check(provider, usedToday)) {
+                                            is QuotaDecision.Blocked -> error(decision.reason)
+                                            QuotaDecision.Allowed -> Unit
+                                        }
+                                        quotaGuard.recordRequest(provider.id)
+                                        val parsed = llmClient.sendSingleShot(
+                                            provider = provider,
+                                            apiKey = apiKey,
+                                            model = route.model,
+                                            messages = messages,
+                                            temperature = preset?.temperature ?: route.temperature,
+                                            maxTokens = preset?.maxTokens ?: route.maxTokens,
+                                        )
+                                        dailyUsage = aiRepo.recordUsage(provider.id, AiFeatureType.GENERATE_OPENING)
                                         parsed
                                     }
                                 }
@@ -234,8 +325,10 @@ class MainActivity : ComponentActivity() {
                             onExportZip = { suggestedName ->
                                 exportZipLauncher.launch(suggestedName)
                             },
+                            activePreset = activePreset,
                             aiSettings = if (aiActive) aiSettings else null,
                             onExecuteAiSingleShot = aiExecutor,
+                            onSendTrialMessages = trialSender,
                             onBack = {
                                 activeProjectId = null
                                 exportMessage = null

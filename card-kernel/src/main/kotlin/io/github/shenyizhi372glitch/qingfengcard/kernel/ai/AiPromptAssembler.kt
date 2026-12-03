@@ -2,6 +2,8 @@ package io.github.shenyizhi372glitch.qingfengcard.kernel.ai
 
 import io.github.shenyizhi372glitch.qingfengcard.kernel.inspect.RuntimeDependencyScanner
 import io.github.shenyizhi372glitch.qingfengcard.kernel.model.CardDocument
+import io.github.shenyizhi372glitch.qingfengcard.kernel.preset.ChatCompletionPreset
+import io.github.shenyizhi372glitch.qingfengcard.kernel.preset.ChatCompletionPresetParser
 import io.github.shenyizhi372glitch.qingfengcard.kernel.style.StyleProfile
 import kotlinx.serialization.Serializable
 
@@ -28,6 +30,7 @@ object AiPromptAssembler {
         card: CardDocument,
         style: StyleProfile?,
         userInput: String,
+        preset: ChatCompletionPreset? = null,
     ): AssembledAiRequest {
         val bundle = SkillBundleRegistry.getBundle(feature)
         val useStyle = style != null && (
@@ -57,9 +60,19 @@ object AiPromptAssembler {
         }.trim()
 
         val cardSummary = buildCardContextSummary(card)
+        val attachPreset = preset != null && (
+            feature == AiFeatureType.AUDIT_CARD ||
+                feature == AiFeatureType.GENERATE_ENTRY ||
+                feature == AiFeatureType.GENERATE_OPENING
+            )
         val userMessage = buildString {
             appendLine("【当前角色卡摘要】")
             appendLine(cardSummary)
+            if (attachPreset && preset != null) {
+                appendLine()
+                appendLine("【目标对话补全预设摘要】")
+                appendLine(ChatCompletionPresetParser.buildAuditSummary(preset))
+            }
             if (userInput.isNotBlank()) {
                 appendLine()
                 appendLine("【本次具体指令 / 待处理文本】")

@@ -32,6 +32,7 @@ import io.github.shenyizhi372glitch.qingfengcard.kernel.ai.AiPromptAssembler
 import io.github.shenyizhi372glitch.qingfengcard.kernel.ai.AiSettingsState
 import io.github.shenyizhi372glitch.qingfengcard.kernel.ai.ParsedAiResponse
 import io.github.shenyizhi372glitch.qingfengcard.kernel.model.CardDocument
+import io.github.shenyizhi372glitch.qingfengcard.kernel.preset.ChatCompletionPreset
 import io.github.shenyizhi372glitch.qingfengcard.kernel.style.StyleProfile
 import kotlinx.coroutines.launch
 
@@ -39,6 +40,7 @@ import kotlinx.coroutines.launch
 fun AiAssistantDialog(
     card: CardDocument,
     selectedStyle: StyleProfile,
+    activePreset: ChatCompletionPreset?,
     settings: AiSettingsState,
     onExecuteSingleShot: suspend (AiFeatureType, String) -> Result<ParsedAiResponse>,
     onApplyToFirstMes: (String) -> Unit,
@@ -59,12 +61,13 @@ fun AiAssistantDialog(
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
 
-    val previewRequest = remember(selectedFeature, card, selectedStyle, userInput) {
+    val previewRequest = remember(selectedFeature, card, selectedStyle, userInput, activePreset) {
         AiPromptAssembler.assemble(
             feature = selectedFeature,
             card = card,
             style = selectedStyle,
             userInput = userInput,
+            preset = activePreset,
         )
     }
     val activeRoute = settings.routeFor(selectedFeature)
@@ -100,7 +103,8 @@ fun AiAssistantDialog(
 
                 Text(
                     text = "路由：$activeProviderName / ${activeRoute.model}" +
-                        (previewRequest.appliedStyleName?.let { " · 文风：$it" } ?: ""),
+                        (previewRequest.appliedStyleName?.let { " · 文风：$it" } ?: "") +
+                        (activePreset?.let { " · 预设：${it.fileName}" } ?: ""),
                     style = MaterialTheme.typography.labelMedium,
                 )
                 Text(

@@ -40,6 +40,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.github.shenyizhi372glitch.qingfengcard.kernel.ai.AiFeatureType
 import io.github.shenyizhi372glitch.qingfengcard.kernel.ai.AiSettingsState
+import io.github.shenyizhi372glitch.qingfengcard.kernel.ai.ChatMessage
 import io.github.shenyizhi372glitch.qingfengcard.kernel.ai.ParsedAiResponse
 import io.github.shenyizhi372glitch.qingfengcard.kernel.inspect.RuntimeDependencyScanner
 import io.github.shenyizhi372glitch.qingfengcard.kernel.lint.LintIssue
@@ -47,6 +48,7 @@ import io.github.shenyizhi372glitch.qingfengcard.kernel.lint.MechanicalLintEngin
 import io.github.shenyizhi372glitch.qingfengcard.kernel.model.CardDocument
 import io.github.shenyizhi372glitch.qingfengcard.kernel.model.RegexScript
 import io.github.shenyizhi372glitch.qingfengcard.kernel.model.WorldbookEntry
+import io.github.shenyizhi372glitch.qingfengcard.kernel.preset.ChatCompletionPreset
 import io.github.shenyizhi372glitch.qingfengcard.kernel.preview.MacroPreviewRenderer
 import io.github.shenyizhi372glitch.qingfengcard.kernel.style.StylePackCatalog
 import io.github.shenyizhi372glitch.qingfengcard.kernel.style.StyleProfile
@@ -65,8 +67,10 @@ fun CardEditorScreen(
     onExportPng: (String) -> Unit,
     onExportJson: (String) -> Unit,
     onExportZip: (String) -> Unit,
+    activePreset: ChatCompletionPreset? = null,
     aiSettings: AiSettingsState? = null,
     onExecuteAiSingleShot: (suspend (AiFeatureType, StyleProfile, String) -> Result<ParsedAiResponse>)? = null,
+    onSendTrialMessages: (suspend (List<ChatMessage>, ChatCompletionPreset?) -> Result<ParsedAiResponse>)? = null,
     onBack: () -> Unit,
 ) {
     var card by remember { mutableStateOf(initialCard) }
@@ -84,7 +88,7 @@ fun CardEditorScreen(
     var showRegexPairWizard by remember { mutableStateOf(false) }
     var showAiDialog by remember { mutableStateOf(false) }
 
-    val tabs = listOf("基础", "开场白", "世界书", "高级", "预览")
+    val tabs = listOf("基础", "开场白", "世界书", "高级", "预览", "试聊/沙箱")
 
     // Debounced auto-save draft to disk so background kills never lose edits.
     LaunchedEffect(card) {
@@ -247,6 +251,11 @@ fun CardEditorScreen(
                     userName = previewUserName,
                     onUserNameChange = { previewUserName = it },
                 )
+                5 -> SandboxTrialTab(
+                    card = card,
+                    activePreset = activePreset,
+                    onSendTrialMessages = onSendTrialMessages,
+                )
             }
         }
     }
@@ -289,6 +298,7 @@ fun CardEditorScreen(
         AiAssistantDialog(
             card = card,
             selectedStyle = selectedStyle,
+            activePreset = activePreset,
             settings = aiSettings,
             onExecuteSingleShot = { feature, input ->
                 onExecuteAiSingleShot(feature, selectedStyle, input)
